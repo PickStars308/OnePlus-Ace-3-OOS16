@@ -694,7 +694,9 @@ jobs:
           ksu_channel: ${{ inputs.ksu_channel }}
           ksu_branch_or_hash: ${{ inputs.ksu_ref }}
           
-          susfs_commit_hash_or_branch: "2ad2973" # Archived SUSFS v2.3.0 enable patch matched to kernel_patches high/ fixes
+          # Verified SUSFS v2.4.0 source. The matching fix set is pinned in
+          # the action (kernel_patches c25b0bc5, KSUN 33764).
+          susfs_commit_hash_or_branch: "c3ab23fd"
 
           # 编译优化
           optimize_level: O2

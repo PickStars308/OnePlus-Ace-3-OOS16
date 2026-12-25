@@ -908,11 +908,11 @@ runs:
         
         retry_clone "https://github.com/WildKernels/kernel_patches.git" "main" "1"
         
-        echo "Pinning kernel_patches to the v2.3.0 high-range fix set..."
-        git -C kernel_patches fetch --no-tags --depth=1 origin a799fa7a3e81013d4874932b12e76070f46c46b4
+        echo "Pinning kernel_patches to the SUSFS v2.4.0 / KSUN 33764 fix set..."
+        git -C kernel_patches fetch --no-tags --depth=1 origin c25b0bc52b1dd533db5152c194eba4b6ce262ce0
         git -C kernel_patches checkout --detach FETCH_HEAD
         
-        echo "========== PINNED PATCH VERSION =========="
+        echo "========== KERNEL PATCH VERSION =========="
         git -C kernel_patches log -1 --oneline
         
         if [ "${{ env.OP_SUSFS }}" = true ]; then
@@ -949,12 +949,12 @@ runs:
         sed -i 's/protected_modules = \[.*\]/protected_modules = []/' common/modules.bzl || true
         echo "::endgroup::"
 
-    - name: Add KernelSU Next (SUSFS v2.3.0 / KernelSU-Next 33355)
+    - name: Add KernelSU Next
       shell: bash
       if: ${{ inputs.ksu_type == 'KSUN' }}
       run: |
         set -euo pipefail
-        echo "::group::Add KernelSU Next (SUSFS v2.3.0 / KernelSU-Next 33355)"
+        echo "::group::Add KernelSU Next"
 
         cd "$KERNEL_PLATFORM_FOLDER"
 
@@ -969,7 +969,10 @@ runs:
             KSUN_REF="$KSUN_INPUT"
             ;;
           dev)
-            KSUN_REF="${KSUN_INPUT:-dev}"
+            # The pinned kernel_patches v2.4.0 fix set is built for this
+            # KernelSU-Next generation (KSUVER 33764). Newer dev commits
+            # changed setuid_hook APIs and are not patch-compatible yet.
+            KSUN_REF="${KSUN_INPUT:-8d5f83e6ec4edc1315d84340afe5c34d801cf0f6}"
             ;;
           custom|"")
             KSUN_REF="${KSUN_INPUT:-4c706b5938665866ebe16944a481a7b91e3396af}"
@@ -1201,34 +1204,37 @@ runs:
         cp "$SUSFS_FOLDER/kernel_patches/fs/"* "$COMMON_KERNEL_FOLDER/fs/"
         cp "$SUSFS_FOLDER/kernel_patches/include/linux/"* "$COMMON_KERNEL_FOLDER/include/linux/"
 
-        # SUSFS v2.3.0 priority UID filter compatibility with SukiSU builtin.
-        # SUSFS guards these declarations/implementations with
-        # CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER, but SukiSU builtin calls the
-        # APIs unconditionally and does not define that Kconfig symbol.
-        # Promote only the preprocessor guards to CONFIG_KSU_SUSFS. Keep the
-        # string literal CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER unchanged so
-        # userspace feature reporting remains compatible.
-        PRIORITY_PATCH="$SUSFS_FOLDER/kernel_patches/50_add_susfs_in_${SUSFS_KERNEL_BRANCH}.patch"
-        for PRIORITY_FILE in "$PRIORITY_PATCH" \
-                             "$COMMON_KERNEL_FOLDER/fs/susfs.c" \
-                             "$COMMON_KERNEL_FOLDER/include/linux/susfs.h"; do
-          [ -f "$PRIORITY_FILE" ] || continue
-          sed -i -E '/^[+ ]*#[[:space:]]*(ifdef|ifndef|endif).*CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER/ s/CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER/CONFIG_KSU_SUSFS/' "$PRIORITY_FILE"
-        done
-        echo "Normalized SUSFS priority UID filter guards to CONFIG_KSU_SUSFS"
+        # SukiSU builtin calls the priority UID filter APIs unconditionally but
+        # does not define CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER. Newer SUSFS
+        # guards those declarations/implementations with that symbol, so for
+        # SukiSU promote only the preprocessor guards to CONFIG_KSU_SUSFS.
+        # Keep the string literal CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER unchanged
+        # so userspace feature reporting remains compatible.
+        # KernelSU/KernelSU-Next get the Kconfig symbol from the SUSFS enable
+        # patch and enable it through gki_defconfig below.
+        if [ "${{ inputs.ksu_type }}" = "SUKISU" ]; then
+          PRIORITY_PATCH="$SUSFS_FOLDER/kernel_patches/50_add_susfs_in_${SUSFS_KERNEL_BRANCH}.patch"
+          for PRIORITY_FILE in "$PRIORITY_PATCH" \
+                               "$COMMON_KERNEL_FOLDER/fs/susfs.c" \
+                               "$COMMON_KERNEL_FOLDER/include/linux/susfs.h"; do
+            [ -f "$PRIORITY_FILE" ] || continue
+            sed -i -E '/^[+ ]*#[[:space:]]*(ifdef|ifndef|endif).*CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER/ s/CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER/CONFIG_KSU_SUSFS/' "$PRIORITY_FILE"
+          done
+          echo "Normalized SUSFS priority UID filter guards to CONFIG_KSU_SUSFS"
 
-        SUSFS_HEADER="$COMMON_KERNEL_FOLDER/include/linux/susfs.h"
-        SUSFS_DEF_HEADER="$COMMON_KERNEL_FOLDER/include/linux/susfs_def.h"
-        SUSFS_SOURCE="$COMMON_KERNEL_FOLDER/fs/susfs.c"
-        for symbol in susfs_parse_priority_app_strings susfs_set_priority_uid_filter; do
-          grep -qE "^[[:space:]]*void[[:space:]]+$symbol[[:space:]]*\\(" "$SUSFS_HEADER" || { echo "::error::SUSFS header is missing declaration: $symbol"; exit 1; }
-          grep -qE "^void[[:space:]]+$symbol[[:space:]]*\\(" "$SUSFS_SOURCE" || { echo "::error::SUSFS source is missing implementation: $symbol"; exit 1; }
-        done
-        grep -qE "^#define[[:space:]]+CMD_SUSFS_SET_PRIORITY_UID_FILTER[[:space:]]+0x60030" "$SUSFS_DEF_HEADER" || { echo "::error::SUSFS v2.3.0 command ID is missing"; exit 1; }
-        if grep -nE "^[[:space:]]*#[[:space:]]*(ifdef|ifndef|endif).*CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER" "$SUSFS_HEADER" "$SUSFS_SOURCE"; then
-          echo "::error::Found an unnormalized priority UID filter guard"; exit 1
+          SUSFS_HEADER="$COMMON_KERNEL_FOLDER/include/linux/susfs.h"
+          SUSFS_DEF_HEADER="$COMMON_KERNEL_FOLDER/include/linux/susfs_def.h"
+          SUSFS_SOURCE="$COMMON_KERNEL_FOLDER/fs/susfs.c"
+          for symbol in susfs_parse_priority_app_strings susfs_set_priority_uid_filter; do
+            grep -qE "^[[:space:]]*void[[:space:]]+$symbol[[:space:]]*\\(" "$SUSFS_HEADER" || { echo "::error::SUSFS header is missing declaration: $symbol"; exit 1; }
+            grep -qE "^void[[:space:]]+$symbol[[:space:]]*\\(" "$SUSFS_SOURCE" || { echo "::error::SUSFS source is missing implementation: $symbol"; exit 1; }
+          done
+          grep -qE "^#define[[:space:]]+CMD_SUSFS_SET_PRIORITY_UID_FILTER[[:space:]]+0x60030" "$SUSFS_DEF_HEADER" || { echo "::error::SUSFS priority UID filter command ID is missing"; exit 1; }
+          if grep -nE "^[[:space:]]*#[[:space:]]*(ifdef|ifndef|endif).*CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER" "$SUSFS_HEADER" "$SUSFS_SOURCE"; then
+            echo "::error::Found an unnormalized priority UID filter guard"; exit 1
+          fi
+          echo "Verified SUSFS priority UID filter declarations, implementations and command ID."
         fi
-        echo "Verified SUSFS priority UID filter declarations, implementations and command ID."
         
         susfs_version=$(grep '#define SUSFS_VERSION' "$COMMON_KERNEL_FOLDER/include/linux/susfs.h" | awk -F'"' '{print $2}')
         echo "SUSVER=$susfs_version" >> $GITHUB_ENV
@@ -1323,7 +1329,7 @@ runs:
               patch -p1 --forward < "$SUSFS_FOLDER/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" || true
             fi
             ;;
-          "v2.3.0")
+          "v2.2.0"|"v2.3.0"|"v2.4.0")
             if [ "${{ inputs.ksu_type }}" = "SUKISU" ]; then
               cd "$SUKISU_FOLDER"
               # The builtin SukiSU source calls these SUSFS APIs but does not
@@ -1342,46 +1348,42 @@ runs:
                 echo "::error::SUSFS headers lack CMD_SUSFS_SET_PRIORITY_UID_FILTER"
                 exit 1
               fi
-              echo "SukiSU SUSFS v2.3.0 APIs verified; no KSUN patch stack applied."
+              echo "SukiSU builtin SUSFS $susfs_version APIs verified; no SUSFS enable patch applied."
             elif [ "${{ inputs.ksu_type }}" = "KSUN" ]; then
               cd "$KSUN_FOLDER"
 
               # UAPI 6 upstream introduced an independent SUSFS guard LKM.
-              # It is not compatible with the older in-tree 10_enable patch.
+              # It is not compatible with the in-tree enable patch.
               if [[ "${KSUN_UAPI_VERSION:-}" == "6" ]] && [ -f "$KSUN_FOLDER/kernel/susfs/Makefile" ]; then
                 echo "::error::This UAPI 6 revision ships SUSFS as a separate susfs_guard_lkm.ko."
-                echo "::error::The current workflow builds in-tree SUSFS v2.3.0, not the LKM."
+                echo "::error::It cannot use the in-tree SUSFS source selected here."
                 echo "::error::Do not apply 10_enable_susfs_for_ksu.patch to this revision."
                 echo "::error::A dedicated SUSFS LKM build and packaging stage is required."
                 exit 1
               fi
 
-              if [[ "$KSUVER" -lt 33341 ]]; then
-                echo "::error::The v2.3.0 high patch set requires KSUVER >= 33341; got $KSUVER"
+              FIX_DIR="$KERNEL_PATCHES_FOLDER/next/susfs_fix_patches/$susfs_version"
+              if [ ! -d "$FIX_DIR" ]; then
+                echo "::error::kernel_patches has no fix set for SUSFS $susfs_version"
                 exit 1
               fi
 
-              FIX_DIR="$KERNEL_PATCHES_FOLDER/next/susfs_fix_patches/v2.3.0/high"
-              test -s "$FIX_DIR/fix_dispatch.c.patch"
-              test -s "$FIX_DIR/fix_supercall.c.patch"
-              test -s "$FIX_DIR/susfs_extras.patch"
-
-              echo "Applying SUSFS v2.3.0 enable patch for KSUN $KSUVER..."
+              echo "Applying SUSFS $susfs_version enable patch for KSUN $KSUVER..."
               patch -p1 --forward < "$SUSFS_FOLDER/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch" || true
 
-              echo "Resolving rejects with the v2.3.0 high-range patches..."
+              echo "Resolving rejects with the $susfs_version fix patches..."
               while IFS= read -r -d '' rej; do
                 file="$(basename "$rej" .rej)"
                 fix="$FIX_DIR/fix_$file.patch"
 
                 if [ ! -s "$fix" ]; then
-                  echo "::error::No v2.3.0 high-range fix exists for rejected file: $file"
+                  echo "::error::No $susfs_version fix patch exists for rejected file: $file"
                   echo "Rejected file: $rej"
                   exit 1
                 fi
 
                 if ! patch --dry-run -p1 --forward < "$fix"; then
-                  echo "::error::High-range fix cannot be applied: $fix"
+                  echo "::error::Fix cannot be applied: $fix"
                   exit 1
                 fi
 
@@ -1390,14 +1392,17 @@ runs:
               done < <(find ./kernel -type f -name "*.rej" -print0)
 
               if find ./kernel -type f -name "*.rej" -print -quit | grep -q .; then
-                echo "::error::Unresolved SUSFS v2.3.0 rejects remain"
+                echo "::error::Unresolved SUSFS $susfs_version rejects remain"
                 find ./kernel -type f -name "*.rej" -print
                 exit 1
               fi
 
-              echo "Applying SUSFS v2.3.0 high-range extras..."
-              patch --dry-run -p1 --forward < "$FIX_DIR/susfs_extras.patch"
-              patch -p1 --forward < "$FIX_DIR/susfs_extras.patch"
+              for extra in overwrite_hook_mode.patch ksu_toolkit.patch; do
+                if [ -s "$FIX_DIR/$extra" ]; then
+                  echo "Applying $extra..."
+                  patch -p1 --forward < "$FIX_DIR/$extra"
+                fi
+              done
             else
               cd "$KSU_FOLDER"
               patch -p1 --forward < "$SUSFS_FOLDER/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
@@ -1550,6 +1555,7 @@ runs:
         CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
         CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
         CONFIG_KSU_SUSFS_SUS_MAP=y
+        CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
         CONFIG_KSU_SUSFS_SUS_SU=n
         EOF
         

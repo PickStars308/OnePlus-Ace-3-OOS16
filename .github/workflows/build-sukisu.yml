@@ -688,7 +688,8 @@ jobs:
           ksu_channel: ${{ inputs.sukisu_channel }}
           ksu_branch_or_hash: ${{ inputs.sukisu_ref }}
           
-          susfs_commit_hash_or_branch: "2ad2973" # Archived SUSFS v2.3.0 enable patch matched to kernel_patches high/ fixes
+          # SukiSU embedded SUSFS support is pinned by the action per KMI.
+          susfs_commit_hash_or_branch: "d5df1d937361530787fafa920dea3a9b6dc8ebef"
 
           # 编译优化
           optimize_level: O2

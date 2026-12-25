@@ -905,11 +905,11 @@ runs:
         
         retry_clone "https://github.com/WildKernels/kernel_patches.git" "main" "1"
         
-        echo "Pinning kernel_patches to the v2.3.0 high-range fix set..."
-        git -C kernel_patches fetch --no-tags --depth=1 origin a799fa7a3e81013d4874932b12e76070f46c46b4
+        echo "Pinning kernel_patches to the SUSFS v2.4.0 / KSUN 33764 fix set..."
+        git -C kernel_patches fetch --no-tags --depth=1 origin c25b0bc52b1dd533db5152c194eba4b6ce262ce0
         git -C kernel_patches checkout --detach FETCH_HEAD
         
-        echo "========== PINNED PATCH VERSION =========="
+        echo "========== KERNEL PATCH VERSION =========="
         git -C kernel_patches log -1 --oneline
         
         if [ "${{ env.OP_SUSFS }}" = true ]; then
