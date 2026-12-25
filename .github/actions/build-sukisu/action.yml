@@ -1290,7 +1290,51 @@ runs:
           fi
         fi
         
-        patch -p1 --forward < "$SUSFS_FOLDER/kernel_patches/50_add_susfs_in_${{ env.SUSFS_KERNEL_BRANCH }}.patch"
+        MAIN_SUSFS_PATCH="$SUSFS_FOLDER/kernel_patches/50_add_susfs_in_${{ env.SUSFS_KERNEL_BRANCH }}.patch"
+        LOCAL_SUSFS_FIX_50="${{ github.action_path }}/patches/fix_50_add_susfs_in_${{ env.SUSFS_KERNEL_BRANCH }}.patch"
+        UPSTREAM_SUSFS_FIX_50="$KERNEL_PATCHES_FOLDER/next/susfs_fix_patches/$susfs_version/fix_50_add_susfs_in_${{ env.SUSFS_KERNEL_BRANCH }}.patch"
+
+        echo "Applying main SUSFS patch: $MAIN_SUSFS_PATCH"
+        set +e
+        patch -p1 --forward < "$MAIN_SUSFS_PATCH"
+        MAIN_SUSFS_PATCH_RC=$?
+        set -e
+
+        if [ "$MAIN_SUSFS_PATCH_RC" -ne 0 ]; then
+          if ! find . -type f -name '*.rej' -print -quit | grep -q .; then
+            echo "::error::SUSFS main patch failed without saving rejects (exit $MAIN_SUSFS_PATCH_RC)"
+            exit 1
+          fi
+
+          if [ -s "$LOCAL_SUSFS_FIX_50" ]; then
+            UNEXPECTED_REJECT=0
+            while IFS= read -r -d '' rej; do
+              case "$rej" in
+                ./fs/namespace.c.rej|./fs/proc/task_mmu.c.rej) ;;
+                *)
+                  echo "::error::Unexpected SUSFS reject not covered by the bundled fix: $rej"
+                  UNEXPECTED_REJECT=1
+                  ;;
+              esac
+            done < <(find . -type f -name '*.rej' -print0)
+            if [ "$UNEXPECTED_REJECT" -ne 0 ]; then
+              find . -type f -name '*.rej' -print
+              exit 1
+            fi
+
+            echo "Resolving main SUSFS patch rejects with bundled companion fix: $LOCAL_SUSFS_FIX_50"
+            patch -p1 --forward < "$LOCAL_SUSFS_FIX_50"
+          elif [ -s "$UPSTREAM_SUSFS_FIX_50" ]; then
+            echo "Resolving main SUSFS patch rejects with kernel_patches companion fix: $UPSTREAM_SUSFS_FIX_50"
+            patch -p1 --forward < "$UPSTREAM_SUSFS_FIX_50"
+          else
+            echo "::error::SUSFS main patch has rejects and no companion fix is available"
+            find . -type f -name '*.rej' -print
+            exit 1
+          fi
+
+          find . -type f \( -name '*.rej' -o -name '*.orig' \) -delete
+        fi
         
         # SUSFS's OPEN_REDIRECT code unconditionally calls VMA_PAD_START(), which
         # only exists on GKI branches that carry Google's page-size-migration
