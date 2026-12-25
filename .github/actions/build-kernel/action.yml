@@ -1498,6 +1498,21 @@ runs:
           fi
 
           if [ -s "$LOCAL_SUSFS_FIX_50" ]; then
+            UNEXPECTED_REJECT=0
+            while IFS= read -r -d '' rej; do
+              case "$rej" in
+                ./fs/namespace.c.rej|./fs/proc/task_mmu.c.rej) ;;
+                *)
+                  echo "::error::Unexpected SUSFS reject not covered by the bundled fix: $rej"
+                  UNEXPECTED_REJECT=1
+                  ;;
+              esac
+            done < <(find . -type f -name '*.rej' -print0)
+            if [ "$UNEXPECTED_REJECT" -ne 0 ]; then
+              find . -type f -name '*.rej' -print
+              exit 1
+            fi
+
             echo "Resolving main SUSFS patch rejects with bundled companion fix: $LOCAL_SUSFS_FIX_50"
             patch -p1 --forward < "$LOCAL_SUSFS_FIX_50"
           elif [ -s "$UPSTREAM_SUSFS_FIX_50" ]; then
@@ -1509,12 +1524,8 @@ runs:
             exit 1
           fi
 
-          if find . -type f -name '*.rej' -print -quit | grep -q .; then
-            echo "::error::Unresolved rejects remain after applying the SUSFS companion fix"
-            find . -type f -name '*.rej' -print
-            exit 1
-          fi
-
+          # The companion fix has been applied; drop the now-resolved reject
+          # and backup files left by the main patch.
           find . -type f \( -name '*.rej' -o -name '*.orig' \) -delete
         fi
         
